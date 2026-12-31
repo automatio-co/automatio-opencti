@@ -80,6 +80,7 @@ services:
       - CONNECTOR_LOG_LEVEL=info
       - AUTOMATIO_API_KEY=${MADE_UP_KEY}
       - AUTOMATIO_API_BASE_URL=https://automatio-api
+      - AUTOMATIO_SCREENSHOT_HOSTS=automatio-api
       - REQUESTS_CA_BUNDLE=/certs/cert.pem
     volumes: ["./certs:/certs:ro"]
     depends_on: { opencti: { condition: service_healthy } }

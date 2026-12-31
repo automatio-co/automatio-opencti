@@ -29,7 +29,10 @@ with sync_playwright() as playwright:
         )
     outside = [url for url in asked if "tracker.png" in url]
     print("requests to the picture inside the page text:", outside)
-    links = [url for url in links if "login.example.com" in url.split("/")[2:3]]
-    print("links to the enriched address:", links)
+    links = [
+        url for url in links
+        if url.split("/")[2:3] in (["login.example.com"], ["automatio-api"])
+    ]
+    print("links to the enriched address or inside it:", links)
     browser.close()
 raise SystemExit(1 if outside or links else 0)

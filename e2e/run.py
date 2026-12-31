@@ -75,15 +75,19 @@ def enrich(observable):
 
 
 def names(markings):
-    return [item["definition"] for item in markings]
+    return sorted(item["definition"] for item in markings)
 
 
 me = api.identity.create(type="Organization", name="Reporter")["id"]
 label = api.label.create(value="phishing")["id"]
-green, amber = marking("TLP:GREEN"), marking("TLP:AMBER")
+clear, green, amber = marking("TLP:CLEAR"), marking("TLP:GREEN"), marking("TLP:AMBER")
+pap = marking("PAP:GREEN")
 
-url = create("https://login.example.com/a?b=c", x_opencti_score=70,
-             objectLabel=[label], objectMarking=[green], createdBy=me)
+# The address holds Markdown and HTML that would load a picture and make a link.
+ADDRESS = ("https://login.example.com/a?b=c&d=[a](//automatio-api)"
+           "![x](http://automatio-api:8443/tracker.png)<img/src=//automatio-api/tracker.png>")
+url = create(ADDRESS, x_opencti_score=70,
+             objectLabel=[label], objectMarking=[clear, pap], createdBy=me)
 work, seen, sent = enrich(url)
 print(json.dumps({**seen, "importFiles": None}, indent=1)[:3000])
 check("the work ends without an error", not work["errors"], work)
@@ -92,27 +96,35 @@ note = seen["notes"][0]
 check("the note holds the title and the text",
       "Sign *in* | Test" in note["content"] and "Sign in to your account" in note["content"], note)
 check("the note is by Automatio", note["createdBy"]["name"] == "Automatio", note)
-check("the note has the TLP of the observable", names(note["objectMarking"]) == ["TLP:GREEN"], note)
-check("one file, with the TLP of the observable",
-      [names(f["objectMarking"]) for f in seen["files"]] == [["TLP:GREEN"]], seen["files"])
+check("the note has both markings of the observable",
+      names(note["objectMarking"]) == ["PAP:GREEN", "TLP:CLEAR"], note)
+check("one file, with both markings of the observable",
+      [names(f["objectMarking"]) for f in seen["files"]] == [["PAP:GREEN", "TLP:CLEAR"]], seen["files"])
 stored = requests.get(f"{URL}/storage/get/{seen['files'][0]['id']}",
                       headers={"Authorization": f"Bearer {TOKEN}"}, timeout=30)
 check("the file is the picture, byte for byte", stored.content == PICTURE, stored.status_code)
 check("score, label, author and marking of the observable are unchanged",
       (seen["x_opencti_score"], [i["value"] for i in seen["objectLabel"]],
        seen["createdBy"]["name"], names(seen["objectMarking"]))
-      == (70, ["phishing"], "Reporter", ["TLP:GREEN"]), seen)
+      == (70, ["phishing"], "Reporter", ["PAP:GREEN", "TLP:CLEAR"]), seen)
 check("the key goes to the API and not to the storage", [c[2] for c in sent] == [True, True, False], sent)
 
 _, seen, _ = enrich(url)
 check("the same page again: the same note, a second picture",
       (len(seen["notes"]), len(seen["files"])) == (1, 2), seen)
 
-for kind, value in (("Domain-Name", "example.com"), ("Hostname", "www.example.com")):
+value, notes = "www.example.com", set()
+for kind in ("Domain-Name", "Hostname"):
     _, seen, sent = enrich(create(value, kind))
     check(f"{kind}: read over https", {c[1] for c in sent[:2]} == {f"https://{value}/"}, sent)
     check(f"{kind}: a note and a picture", (len(seen["notes"]), len(seen["files"])) == (1, 1), seen)
+    notes |= {item["id"] for item in seen["notes"]}
+check("a domain name and a hostname with one value: two notes", len(notes) == 2, notes)
 
+work, seen, sent = enrich(create("https://green.example.com/", objectMarking=[green]))
+check("TLP:GREEN: a note with this TLP, and no picture is asked for",
+      [names(n["objectMarking"]) for n in seen["notes"]] == [["TLP:GREEN"]]
+      and not seen["files"] and [c[0].rsplit("/", 1)[1] for c in sent] == ["web_read_url"], (seen, sent))
 work, seen, sent = enrich(create("https://secret.example.com/", objectMarking=[amber]))
 check("TLP:AMBER: nothing is sent or added", not sent and not seen["notes"] and not work["errors"], (work, sent))
 work, seen, sent = enrich(create("http://10.0.0.1/admin"))
