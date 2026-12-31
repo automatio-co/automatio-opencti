@@ -271,7 +271,7 @@ class PageProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
         # What restricts the observable, such as a distribution statement, also
         # restricts what is added: both show its address.
         markings = [tlp, *(Reference(id=other) for other in data.markings.other_ids)]
-        objects: list[Any] = [self.author, tlp, *data.markings.missing_objects]
+        objects: list[Any] = [self.author, tlp, *data.markings.definitions]
         if data.text is not None:
             objects.append(self._build_note(data.address, data.text, message, markings))
         if data.screenshot is not None:

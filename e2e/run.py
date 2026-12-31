@@ -82,6 +82,8 @@ me = api.identity.create(type="Organization", name="Reporter")["id"]
 label = api.label.create(value="phishing")["id"]
 clear, green, amber = marking("TLP:CLEAR"), marking("TLP:GREEN"), marking("TLP:AMBER")
 pap = marking("PAP:GREEN")
+PAP = "query($id: String!) { markingDefinition(id: $id) { definition_type definition x_opencti_order x_opencti_color } }"
+before = api.query(PAP, {"id": pap})["data"]["markingDefinition"]
 
 # The address holds Markdown and HTML that would load a picture and make a link.
 ADDRESS = ("https://login.example.com/a?b=c&d=[a](//automatio-api)"
@@ -108,6 +110,9 @@ check("score, label, author and marking of the observable are unchanged",
        seen["createdBy"]["name"], names(seen["objectMarking"]))
       == (70, ["phishing"], "Reporter", ["PAP:GREEN", "TLP:CLEAR"]), seen)
 check("the key goes to the API and not to the storage", [c[2] for c in sent] == [True, True, False], sent)
+
+after = api.query(PAP, {"id": pap})["data"]["markingDefinition"]
+check("the marking itself is unchanged in OpenCTI", before == after, (before, after))
 
 _, seen, _ = enrich(url)
 check("the same page again: the same note, a second picture",

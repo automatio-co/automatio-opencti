@@ -492,7 +492,12 @@ def test_a_marking_that_is_only_an_id_is_not_guessed(processor, api, message):
 @pytest.mark.parametrize("in_bundle", [True, False])
 def test_the_other_markings_are_kept(processor, api, in_bundle):
     marking = stored_marking(PAP)
-    bundled = bundled_marking(PAP)
+    # What pycti puts in the bundle for a marking that is not a TLP.
+    bundled = {
+        **bundled_marking(PAP),
+        "definition_type": "pap",
+        "definition": {"pap": "pap:green"},
+    }
     objects = enrich(
         processor,
         build_message(
@@ -502,18 +507,25 @@ def test_the_other_markings_are_kept(processor, api, in_bundle):
         ),
     )
 
-    (picture,) = one(objects, "url")["x_opencti_files"]
     note = one(objects, "note")
-    assert marking["standard_id"] in note["object_marking_refs"]
+    (picture,) = one(objects, "url")["x_opencti_files"]
+    assert names(objects, note) == {"TLP:CLEAR", PAP}
     assert picture["object_marking_refs"] == note["object_marking_refs"]
-    added = [obj for obj in objects if obj["id"] == marking["standard_id"]]
-    if in_bundle:
-        assert added == []
-    else:
-        # OpenCTI drops a reference to a marking the bundle does not define.
-        assert names(objects, note) == {"TLP:CLEAR", PAP}
-        assert added[0]["x_opencti_definition_type"] == "PAP"
-        assert added[0]["x_opencti_color"] == marking["x_opencti_color"]
+    # The definition is the stored one, so that OpenCTI keeps it as it is.
+    (definition,) = [obj for obj in objects if obj["id"] == marking["standard_id"]]
+    assert definition["x_opencti_definition_type"] == "PAP"
+    assert definition["x_opencti_definition"] == PAP
+    assert definition["x_opencti_order"] == marking["x_opencti_order"]
+    assert definition["x_opencti_color"] == marking["x_opencti_color"]
+
+
+def test_a_marking_that_only_the_bundle_has_is_kept(processor, api):
+    marking = bundled_marking(PAP)
+    objects = enrich(processor, build_message("https://example.com", bundled=[marking]))
+
+    assert marking["id"] in one(objects, "note")["object_marking_refs"]
+    # The bundle that is sent holds it already.
+    assert marking["id"] not in [obj["id"] for obj in objects]
 
 
 # Failures

@@ -30,13 +30,16 @@ class SourceMarkings:
     Attributes:
         tlp_levels: Every TLP, as written in its marking.
         other_ids: The STIX ids of the markings that are not a TLP.
-        missing_objects: The definitions of `other_ids` that the received bundle does
-            not hold. Without them, OpenCTI would drop the reference to the marking.
+        definitions: Those of `other_ids` that are stored in OpenCTI, as STIX objects.
+            They must be sent with the note: a reference to a marking the bundle does
+            not hold is dropped. They also replace the ones of the received bundle,
+            where pycti writes `PAP:GREEN` as `pap:green`: sent back like that, it
+            would rename the marking in OpenCTI.
     """
 
     tlp_levels: list[str]
     other_ids: list[str]
-    missing_objects: list[dict[str, Any]]
+    definitions: list[dict[str, Any]]
 
 
 def strictest_tlp(configured: str, source_levels: Iterable[str]) -> str:
@@ -94,7 +97,7 @@ def source_markings(message: EnrichmentMessage) -> SourceMarkings:
     """
     tlp_levels = list(message.enrichment_entity.tlp_levels)
     other_ids: list[str] = []
-    missing_objects: list[dict[str, Any]] = []
+    definitions: list[dict[str, Any]] = []
 
     stored = {
         marking.get("standard_id"): marking
@@ -124,6 +127,6 @@ def source_markings(message: EnrichmentMessage) -> SourceMarkings:
             tlp_levels.append(tlp)
             continue
         other_ids.append(marking_id)
-        if marking_id not in received:
-            missing_objects.append(_stored_as_stix(stored[marking_id]))
-    return SourceMarkings(tlp_levels, other_ids, missing_objects)
+        if marking_id in stored:
+            definitions.append(_stored_as_stix(stored[marking_id]))
+    return SourceMarkings(tlp_levels, other_ids, definitions)
