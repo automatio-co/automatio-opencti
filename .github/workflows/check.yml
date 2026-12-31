@@ -1,0 +1,81 @@
+name: Check
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the connector in a checkout of OpenCTI-Platform/connectors
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/OpenCTI-Platform/connectors.git up
+          cd up
+          git sparse-checkout set connectors-sdk shared .github .mise internal-enrichment/ipwho
+          cp -r ../connector internal-enrichment/automatio
+          git log -1 --format='upstream %h %cd'
+      - uses: astral-sh/setup-uv@v6
+      - name: Formatters and linters
+        working-directory: up
+        run: |
+          uv venv -q -p 3.12 /tmp/lint
+          . /tmp/lint/bin/activate
+          uv pip install -q -r ci-requirements.txt flake8 ./shared/tools/connector_linter -r shared/pylint_plugins/check_stix_plugin/requirements.txt
+          isort --profile black --line-length 88 --check-only --diff internal-enrichment/automatio
+          black --check --diff internal-enrichment/automatio
+          flake8 --ignore=E,W internal-enrichment/automatio
+          (cd shared/pylint_plugins/check_stix_plugin && PYTHONPATH=. pylint ../../../internal-enrichment/automatio --disable=all --enable=no_generated_id_stix,no-value-for-parameter,unused-import --load-plugins linter_stix_id_generator)
+          connector-linter check internal-enrichment/automatio --verbose
+          python3 .github/scripts/check_connector_identity_uniqueness.py
+      - name: Dependencies
+        working-directory: up
+        run: python3 .github/scripts/deptry_scan.py internal-enrichment/automatio
+      - name: Unit tests, with no network
+        working-directory: up/internal-enrichment/automatio
+        run: |
+          uv venv -q -p 3.12 /tmp/unit
+          uv pip install -q --python /tmp/unit/bin/python -r tests/test-requirements.txt
+          sudo unshare -n sudo -u "$USER" /tmp/unit/bin/python -m pytest -q tests
+  platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPENCTI_VERSION: 7.261229.0
+      MADE_UP_KEY: made-up-key-for-this-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: docker build -q -t opencti/connector-automatio:test connector
+      - name: Values that live for this run only
+        run: |
+          for name in OPENCTI_TOKEN CONNECTOR_ID; do echo "$name=$(uuidgen)" >> "$GITHUB_ENV"; done
+          echo "RUN_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          echo "ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          mkdir -p e2e/certs e2e/log
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=automatio-api -addext subjectAltName=DNS:automatio-api -keyout e2e/certs/key.pem -out e2e/certs/cert.pem 2>/dev/null
+          chmod 755 e2e/certs && chmod 644 e2e/certs/* && chmod 777 e2e/log
+          pip install -q "pycti==$OPENCTI_VERSION" pillow playwright
+          python -c "from PIL import Image, ImageDraw; i = Image.new('RGB', (1920, 1080), 'white'); ImageDraw.Draw(i).text((700, 500), 'Picture of the stand-in', fill='black', font_size=50); i.save('e2e/picture.png')"
+      - run: docker compose -f e2e/docker-compose.yml up -d --wait --wait-timeout 1200 opencti worker automatio-api connector-automatio
+      - name: The connector registers itself
+        run: timeout 180 sh -c 'until docker compose -f e2e/docker-compose.yml logs connector-automatio | grep -q "Connector registered with ID"; do sleep 3; done'
+      - run: python e2e/run.py
+      - name: Look at it in the web interface
+        run: playwright install --with-deps chromium >/dev/null && python e2e/look.py
+      - name: The key is in no log
+        if: always()
+        run: |
+          docker compose -f e2e/docker-compose.yml logs connector-automatio > e2e/log/connector.txt 2>&1
+          tail -40 e2e/log/connector.txt
+          ! grep -q "$MADE_UP_KEY" e2e/log/connector.txt
+      - if: failure()
+        run: docker compose -f e2e/docker-compose.yml ps -a; docker compose -f e2e/docker-compose.yml logs --tail 60 opencti worker automatio-api
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: e2e/log

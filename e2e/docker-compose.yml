@@ -1,0 +1,86 @@
+# The dependencies are those of https://github.com/OpenCTI-Platform/docker
+services:
+  redis:
+    image: redis:8.10.1
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.21
+    environment:
+      - discovery.type=single-node
+      - xpack.ml.enabled=false
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms2g -Xmx2g"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s 'http://localhost:9200/_cluster/health?wait_for_status=yellow' >/dev/null"]
+      interval: 5s
+      retries: 50
+  minio:
+    image: pgsty/silo:latest
+    environment: { MINIO_ROOT_USER: opencti, MINIO_ROOT_PASSWORD: "${RUN_PASSWORD}" }
+    command: server /data
+    healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 5s, retries: 20 }
+  rabbitmq:
+    image: rabbitmq:4.3-management
+    environment: { RABBITMQ_DEFAULT_USER: opencti, RABBITMQ_DEFAULT_PASS: "${RUN_PASSWORD}" }
+    volumes: ["./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro"]
+    healthcheck: { test: rabbitmq-diagnostics -q ping, interval: 10s, timeout: 30s, retries: 20 }
+  opencti:
+    image: opencti/platform:${OPENCTI_VERSION}
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=4096
+      - APP__PORT=8080
+      - APP__BASE_URL=http://localhost:8080
+      - APP__ADMIN__EMAIL=admin@example.com
+      - APP__ADMIN__PASSWORD=${RUN_PASSWORD}
+      - APP__ADMIN__TOKEN=${OPENCTI_TOKEN}
+      - APP__ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - APP__HEALTH_ACCESS_KEY=health
+      - REDIS__HOSTNAME=redis
+      - ELASTICSEARCH__URL=http://elasticsearch:9200
+      - ELASTICSEARCH__NUMBER_OF_REPLICAS=0
+      - MINIO__ENDPOINT=minio
+      - MINIO__PORT=9000
+      - MINIO__USE_SSL=false
+      - MINIO__ACCESS_KEY=opencti
+      - MINIO__SECRET_KEY=${RUN_PASSWORD}
+      - RABBITMQ__HOSTNAME=rabbitmq
+      - RABBITMQ__PORT=5672
+      - RABBITMQ__PORT_MANAGEMENT=15672
+      - RABBITMQ__MANAGEMENT_SSL=false
+      - RABBITMQ__USERNAME=opencti
+      - RABBITMQ__PASSWORD=${RUN_PASSWORD}
+      - PROVIDERS__LOCAL__STRATEGY=LocalStrategy
+    ports: ["8080:8080"]
+    depends_on:
+      redis: { condition: service_healthy }
+      elasticsearch: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://opencti:8080/health?health_access_key=health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+  worker:
+    image: opencti/worker:${OPENCTI_VERSION}
+    environment: { OPENCTI_URL: "http://opencti:8080", OPENCTI_TOKEN: "${OPENCTI_TOKEN}" }
+    depends_on: { opencti: { condition: service_healthy } }
+    restart: always
+  automatio-api:
+    image: python:3.12-alpine
+    command: python -u /e2e/fake_api.py
+    environment: { API_KEY: "${MADE_UP_KEY}" }
+    volumes: [".:/e2e:ro", "./log:/log"]
+  connector-automatio:
+    image: opencti/connector-automatio:test
+    environment:
+      - OPENCTI_URL=http://opencti:8080
+      - OPENCTI_TOKEN=${OPENCTI_TOKEN}
+      - CONNECTOR_ID=${CONNECTOR_ID}
+      - CONNECTOR_LOG_LEVEL=info
+      - AUTOMATIO_API_KEY=${MADE_UP_KEY}
+      - AUTOMATIO_API_BASE_URL=https://automatio-api
+      - REQUESTS_CA_BUNDLE=/certs/cert.pem
+    volumes: ["./certs:/certs:ro"]
+    depends_on: { opencti: { condition: service_healthy } }
+    restart: always
