@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from automatio_client import AutomatioClient, AutomatioUnreadablePageError, PageText
 from connector.settings import ConnectorSettings
@@ -118,10 +118,14 @@ def page_address(entity_type: str, value: str) -> str | None:
     return value
 
 
-def plain_text(value: str) -> str:
-    """One line of text taken from the page, with the characters Markdown reads escaped."""
-    text = " ".join(INVISIBLE.sub("", value).split())[:MAX_TITLE_LENGTH]
-    return re.sub(r"([\\`*_\[\]<>|#~])", r"\\\1", text)
+def defanged(address: str) -> str:
+    """The address in a form no viewer turns into a link (`hxxps://example[.]com`).
+
+    The interface makes a link of every address in the abstract of a note.
+    """
+    for character in "[]<>`":
+        address = address.replace(character, quote(character))
+    return re.sub("http", "hxxp", address, flags=re.IGNORECASE).replace(".", "[.]")
 
 
 def code_block(text: str) -> str:
@@ -254,9 +258,12 @@ class PageProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
         The note has no date in its text, so the same page gives the same note id.
         """
         limit = self.settings.automatio.max_text_length
+        title = " ".join(INVISIBLE.sub("", page.title or "").split())
         text = INVISIBLE.sub("", page.content).strip()
         lines = [
-            f"**Title:** {plain_text(page.title or '') or '(none)'}",
+            "**Title:**",
+            "",
+            code_block(title[:MAX_TITLE_LENGTH]) if title else "(none)",
             "",
             "**Address:**",
             "",
@@ -269,7 +276,7 @@ class PageProcessor(BaseEnrichmentProcessor[ConnectorSettings]):
         if len(text) > limit:
             lines += ["", f"The first {limit} of {len(text)} characters are shown."]
         return Note(
-            abstract=f"Automatio: web page of {message.stix_entity.value}"[
+            abstract=f"Automatio: web page of {defanged(message.stix_entity.value)}"[
                 :MAX_TITLE_LENGTH
             ],
             content="\n".join(lines),

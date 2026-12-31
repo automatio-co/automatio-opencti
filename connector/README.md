@@ -116,9 +116,9 @@ HTTP status or the type of the failure, never the API key or the answer.
 | `web_read_url`: `title`, `content` | Note on the observable: title, address, and the first `AUTOMATIO_MAX_TEXT_LENGTH` characters of the text |
 | `web_screenshot`: the picture | File `automatio-screenshot-<date>.png` on the observable, 1920 x 1080 |
 
-The text of the page is untrusted, so the note holds it as a code block: its links and pictures stay plain text, and
-reading the note contacts none of them. Control characters and the characters that change the direction of the text are
-removed.
+The page is untrusted, so the note holds its title, address and text as code blocks: links and pictures stay plain text,
+and reading the note contacts none of them. The abstract holds the address defanged (`hxxps://example[.]com`), because
+OpenCTI would make a link of it. Control characters and the characters that change the direction of the text are removed.
 
 The note is created by the `Automatio` organization. The note and the screenshot carry the `AUTOMATIO_TLP_LEVEL` marking
 (default `clear`), or the TLP of the observable when it is stricter. The observable is sent back as it was received, with

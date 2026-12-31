@@ -7,9 +7,9 @@ from conftest import API_KEY, SETTINGS_DICT, build_message, build_settings
 from connector.enrichment_processors import PageProcessor
 from connector.enrichment_processors.page_processor import (
     code_block,
+    defanged,
     is_public_host,
     page_address,
-    plain_text,
     strictest_tlp,
 )
 from connectors_sdk.exceptions.error import DataRetrievalError
@@ -147,8 +147,8 @@ def test_a_page_gives_a_note_and_a_screenshot(processor, api):
     ]
     author, marking, note, observable = objects
     assert author["name"] == "Automatio"
-    assert note["abstract"] == "Automatio: web page of https://example.com/a"
-    assert "Example Domain" in note["content"]
+    assert note["abstract"] == "Automatio: web page of hxxps://example[.]com/a"
+    assert "```text\nExample Domain\n```" in note["content"]
     assert "```text\nSome text.\n```" in note["content"]
     assert note["object_refs"] == [message.stix_entity.id]
     assert note["created_by_ref"] == author["id"]
@@ -174,7 +174,7 @@ def test_a_name_is_read_over_https(processor, api, entity_type, stix_type):
 
     assert api.calls[0][2] == {"url": "https://example.com/"}
     assert one(objects, stix_type)["x_opencti_files"]
-    assert one(objects, "note")["abstract"] == "Automatio: web page of example.com"
+    assert one(objects, "note")["abstract"] == "Automatio: web page of example[.]com"
 
 
 def test_the_observable_keeps_everything_it_had(processor, api):
@@ -233,7 +233,7 @@ def test_a_page_without_title_or_text(processor, api):
         "content"
     ]
 
-    assert "**Title:** (none)" in content
+    assert "**Title:**\n\n(none)" in content
     assert content.endswith("(none)")
 
 
@@ -276,11 +276,28 @@ def test_code_block_has_at_least_three_backticks():
     assert code_block("text") == "```text\ntext\n```"
 
 
-def test_the_title_is_plain_text():
-    assert plain_text("![a](b)\n <b>`c`</b> \u202ed\x00") == (
-        "!\\[a\\](b) \\<b\\>\\`c\\`\\</b\\> d"
-    )
-    assert len(plain_text("x" * 1000)) == 255
+def test_the_title_is_one_line_in_a_code_block(processor, api):
+    api.read = page(title="![a](https://tracker.test/p.png)\n```\u202eb" + "x" * 1000)
+    content = one(enrich(processor, build_message("https://example.com")), "note")[
+        "content"
+    ]
+
+    title = ("![a](https://tracker.test/p.png) ```b" + "x" * 1000)[:255]
+    assert f"````text\n{title}\n````" in content
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        ("https://a.example.com/b.html", "hxxps://a[.]example[.]com/b[.]html"),
+        ("HTTP://EXAMPLE.COM", "hxxp://EXAMPLE[.]COM"),
+        ("https://a.b/?u=https://c.d", "hxxps://a[.]b/?u=hxxps://c[.]d"),
+        ("https://a.b/![x](//c.d)", "hxxps://a[.]b/!%5Bx%5D(//c[.]d)"),
+        ("example.com", "example[.]com"),
+    ],
+)
+def test_the_address_in_the_abstract_is_not_a_link(address, expected):
+    assert defanged(address) == expected
 
 
 def test_invisible_characters_are_removed(processor, api):

@@ -90,7 +90,7 @@ check("the work ends without an error", not work["errors"], work)
 check("one note", len(seen["notes"]) == 1, seen)
 note = seen["notes"][0]
 check("the note holds the title and the text",
-      "Sign \\*in\\* \\| Test" in note["content"] and "Sign in to your account" in note["content"], note)
+      "Sign *in* | Test" in note["content"] and "Sign in to your account" in note["content"], note)
 check("the note is by Automatio", note["createdBy"]["name"] == "Automatio", note)
 check("the note has the TLP of the observable", names(note["objectMarking"]) == ["TLP:GREEN"], note)
 check("one file, with the TLP of the observable",
